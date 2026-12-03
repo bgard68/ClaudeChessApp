@@ -45,17 +45,17 @@
   "devDependencies": {
     "@swc/core": "^1.16.22",
     "@testing-library/react": "^16.3.3",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "@vitest/coverage-v8": "^5.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "axe-core": "^4.14.1",
     "dependency-cruiser": "^18.9.0",
     "jsdom": "^31.0.1",
     "playwright-core": "^1.65.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "vitest": "^5.0.2"
   }
 }
