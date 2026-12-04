@@ -19,13 +19,12 @@
  *
  * Run `npm run build` first. The gate does.
  */
-import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { startPreview } from './lib/previewServer.mjs'
 
 const PORT = 4319
 const URL = `http://localhost:${PORT}`
-const isWindows = process.platform === 'win32'
 
 /** The system Chrome, since playwright-core ships no browser of its own. */
 function chromePath() {
@@ -39,20 +38,6 @@ function chromePath() {
   const found = candidates.find((path) => existsSync(path))
   if (!found) throw new Error('No Chrome found; set CHROME_PATH.')
   return found
-}
-
-async function waitForServer(timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(URL)
-      if (response.ok) return
-    } catch {
-      // Not up yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('The preview server never came up.')
 }
 
 const failures = []
@@ -91,14 +76,10 @@ async function settled(page, timeoutMs = 15_000) {
   return last
 }
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-  shell: isWindows,
-  stdio: 'ignore',
-})
+const server = await startPreview(PORT)
 
 let browser = null
 try {
-  await waitForServer(30_000)
   browser = await chromium.launch({ executablePath: chromePath(), headless: true })
   const context = await browser.newContext({ viewport: VIEWPORT })
   const page = await context.newPage()
@@ -333,7 +314,7 @@ try {
   await context.close()
 } finally {
   if (browser !== null) await browser.close()
-  server.kill()
+  await server.stop()
 }
 
 if (failures.length > 0) {
