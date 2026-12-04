@@ -13,17 +13,16 @@
  *
  * Run `npm run build` first. The gate does.
  */
-import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { chromium } from 'playwright-core'
+import { startPreview } from './lib/previewServer.mjs'
 
 const require = createRequire(import.meta.url)
 const AXE_SOURCE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
 
 const PORT = 4320
 const URL = `http://localhost:${PORT}`
-const isWindows = process.platform === 'win32'
 
 /** The compliance set. Best-practice rules are advisory and not asserted. */
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
@@ -73,31 +72,13 @@ function chromePath() {
   return found
 }
 
-async function waitForServer(timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(URL)
-      if (response.ok) return
-    } catch {
-      // Not up yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('The preview server never came up.')
-}
-
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-  shell: isWindows,
-  stdio: 'ignore',
-})
+const server = await startPreview(PORT)
 
 /** One entry per rule broken, with every place it is broken. */
 const violations = new Map()
 
 let browser = null
 try {
-  await waitForServer(30_000)
   browser = await chromium.launch({ executablePath: chromePath(), headless: true })
 
   for (const viewport of VIEWPORTS) {
@@ -154,7 +135,7 @@ try {
   }
 } finally {
   if (browser !== null) await browser.close()
-  server.kill()
+  await server.stop()
 }
 
 const order = { critical: 0, serious: 1, moderate: 2, minor: 3 }

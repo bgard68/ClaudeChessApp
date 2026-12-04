@@ -958,3 +958,49 @@ that worked: reproduce locally in a loop (2 of 3 runs failed), make the
 measurement deterministic first, and only then believe what the check says —
 at which point one "flaky" failure resolved into two gate bugs and one genuine
 CSS violation the flake had been hiding.
+
+## Five checks killed the wrong process, and an upgrade said so
+
+Each of the five browser checks started its own preview server with
+`npx vite preview --port … --strictPort` and stopped it by killing what `spawn`
+returned. On POSIX that is npx, not the server: npx runs vite as a child of its
+own, SIGTERM reached the wrapper and stopped there, and vite went on serving
+after the check that started it had exited. Five orphans per run, every run —
+and nothing minded, because each check used a port of its own and the job ended
+soon enough after.
+
+Vite 8.4 added a per-project command lock, and it minds. On the first gate run
+after the bump the smoke test passed, its orphan kept the lock, and the four
+checks behind it all died reporting
+
+    Error: The preview server never came up.
+
+The real message — `Found another Vite preview process for this project at
+http://localhost:4317/ (PID …). Pass --bypass-lock to bypass this check.` —
+went nowhere, because the server was spawned with `stdio: 'ignore'`. So the
+gate named four failures and not one cause, and the dependency bump that
+exposed a two-year-old leak looked like the thing that broke the build.
+
+Two faults, two fixes, both in `scripts/lib/previewServer.mjs`:
+
+1. **Kill the server, not its launcher.** It spawns
+   `node node_modules/vite/bin/vite.js preview` — no npx, no shell, on either
+   platform — so the child is the process that serves, and `stop()` kills it
+   *and waits for the exit*, because the lock is released on the way out: a
+   check that walks away without waiting hands the next one a lock held by a
+   process that is merely about to die. (The bin is located through
+   `vite/package.json`, as vite's exports map does not list `./bin/vite.js` and
+   resolving it directly throws.)
+2. **Let the server speak.** Its output is captured and reported by any failure
+   to start, so the next refusal arrives with its reason attached. The Windows
+   `taskkill` branch left with the wrapper it existed to kill.
+
+`--bypass-lock` would also have turned the gate green, and would have kept both
+the orphans and the silence. **A new upstream check that fails is first a
+question about our own code** — this one was right: there really was another
+preview server, every single time.
+
+The duplication is why this was a five-site defect. The wait loop, the spawn
+and the cleanup existed in five copies that had already drifted — three killed
+the wrapper with no Windows branch at all — and one shared module now holds all
+three.

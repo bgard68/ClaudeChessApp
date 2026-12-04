@@ -5,13 +5,12 @@
  * Unit tests cannot catch a broken bundle, a missing wasm file, or a worker
  * path typo; this can. Run `npm run build` first (the gate does).
  */
-import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { startPreview } from './lib/previewServer.mjs'
 
 const PORT = 4317
 const URL = `http://localhost:${PORT}`
-const isWindows = process.platform === 'win32'
 
 /** The system Chrome, since playwright-core ships no browser of its own. */
 function chromePath() {
@@ -27,29 +26,10 @@ function chromePath() {
   return found
 }
 
-async function waitForServer(timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(URL)
-      if (response.ok) return
-    } catch {
-      // Not up yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('The preview server never came up.')
-}
-
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-  shell: isWindows,
-  stdio: 'ignore',
-})
+const server = await startPreview(PORT)
 
 let browser = null
 try {
-  await waitForServer(30_000)
-
   browser = await chromium.launch({ executablePath: chromePath(), headless: true })
   const page = await (await browser.newContext({ viewport: { width: 1100, height: 800 } })).newPage()
 
@@ -94,9 +74,5 @@ try {
   console.log('SMOKE PASSED')
 } finally {
   if (browser !== null) await browser.close()
-  if (isWindows) {
-    spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' })
-  } else {
-    server.kill('SIGTERM')
-  }
+  await server.stop()
 }
