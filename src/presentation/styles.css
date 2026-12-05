@@ -6249,10 +6249,6 @@ because the board is the thing being
     font-size: 0.72rem;
   }
 
-  .phase46-setup .setup__options {
-    display: none;
-  }
-
   .app-shell:has(.app-rail--right:not(:empty)) {
     height: 100dvh;
     overflow: hidden;
