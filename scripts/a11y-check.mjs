@@ -45,18 +45,52 @@ const KNOWN = {
   },
 }
 
-/** The three widths the stylesheets branch on, as the layout check uses. */
+/**
+ * The two sides of the 861px branch in the stylesheets: a desktop with both
+ * rails, and a phone where the rail becomes a bottom bar. Taken from the
+ * layout check's wider set, which also pins the widths in between.
+ */
 const VIEWPORTS = [
   { name: 'desktop', width: 1834, height: 835 },
   { name: 'phone', width: 360, height: 800 },
 ]
 
-/** Every screen reachable from the rail, and what says it has arrived. */
+/**
+ * Every screen reachable from the rail, and what says it has arrived.
+ *
+ * `ready` must be a selector that exists ONLY once the screen has finished
+ * arriving, because this is the wait that decides what axe measures:
+ *
+ *   - Puzzle waited for `.screen--puzzle`, which PuzzleScreen renders in every
+ *     phase — the loading card and the error card included. The side panel
+ *     holding the prompt only mounts on `phase.kind === 'ready'`. This is the
+ *     same selector, on the same screen, that made the layout check flake; see
+ *     LESSONS-LEARNED. `.puzzle__actions` is inside that panel, so it cannot
+ *     exist before the panel does.
+ *   - My games waited for `.screen--archive`, which is the WRONG SCREEN's
+ *     markup: ArchiveScreen serves both scopes, so the selector was already
+ *     satisfied by Championships and the wait proved nothing at all. The
+ *     import/export button is rendered for `scope === 'mine'` only.
+ *   - Championships waited for `table`, which was adequate only because of the
+ *     order these are visited in: ArchiveScreen renders the table only once it
+ *     has rows, but it is the same element on both archive screens, so the
+ *     wait would stop on a table already on screen the moment anything is
+ *     visited before it. `.game-table__row` is a row on the screen in front of
+ *     you, and does not depend on what came before.
+ *
+ * Play's was never used at all — the wait below used to be skipped for the
+ * screen the app opens on — and it was also wrong: `.setup__options` is
+ * portaled into the right rail and set `display: none` there below 620px, so
+ * on the phone viewport it exists and is never visible. Waiting on it hung for
+ * the full timeout the moment the wait started being enforced. The primary
+ * action is the thing you came to the setup screen to do, it is what the
+ * layout check reaches for, and it is visible at both widths.
+ */
 const SCREENS = [
-  { name: 'Play', rail: null, ready: '.setup__options' },
-  { name: 'Puzzle', rail: 'Puzzle of the day', ready: '.screen--puzzle' },
-  { name: 'Championships', rail: 'Championship titles', ready: 'table' },
-  { name: 'My games', rail: 'My games', ready: '.screen--archive' },
+  { name: 'Play', rail: null, ready: '.setup__actions .button--primary' },
+  { name: 'Puzzle', rail: 'Puzzle of the day', ready: '.puzzle__actions' },
+  { name: 'Championships', rail: 'Championship titles', ready: '.game-table__row' },
+  { name: 'My games', rail: 'My games', ready: 'button[aria-label="Import and export"]' },
 ]
 
 function chromePath() {
@@ -92,29 +126,69 @@ try {
     for (const screen of SCREENS) {
       if (screen.rail !== null) {
         await page.locator(`.app-rail button[aria-label="${screen.rail}"]`).first().click()
-        await page.waitForSelector(screen.ready, { timeout: 30_000 }).catch(() => {})
-        await page.waitForTimeout(600)
       }
 
-      // Entrance transforms read as layout offsets to a contrast check while
-      // they are still running, and headless can hold one at its first frame.
-      await page.evaluate(() => {
+      /*
+       * Awaited for every screen, Play included, and no longer swallowed.
+       *
+       * `.catch(() => {})` here was what kept all of this invisible: when the
+       * wait timed out the check carried on and audited whatever was on screen,
+       * so a screen that never arrived was reported as a screen with no
+       * problems. A ready condition that cannot be met is a broken check and
+       * has to say so.
+       */
+      await page.waitForSelector(screen.ready, { timeout: 30_000 })
+
+      // Injected before the measurement below, never between settling and it.
+      await page.evaluate(AXE_SOURCE)
+
+      /*
+       * Settle and measure in ONE call, because the gap between them was the
+       * bug.
+       *
+       * This used to finish the animations, then inject axe, then run it. The
+       * puzzle's side panel fades in from `opacity: 0` over 280ms
+       * (`phase46-surface-in`), and the panel mounts whenever generation
+       * happens to finish — which, with the wait above fixed, is before any of
+       * this. But it used to be able to land *during* the axe injection, after
+       * the animations had been finished and before anything was measured. axe
+       * then read `.puzzle__prompt` at a fractional opacity, where the text is
+       * blended into the card behind it, and reported `color-contrast` against
+       * markup that is perfectly legible once the fade ends. Measured at
+       * opacity 0.21 that violation reproduces 5 times out of 5; with the fade
+       * finished first, 0 out of 5. At opacity 0 it does not appear at all,
+       * because axe skips invisible text — which is why this surfaced only on
+       * the slower runs, and only on one viewport at a time.
+       *
+       * Fonts first for the same reason the layout check waits on them:
+       * `color-contrast` picks its threshold (3:1 for large text, 4.5:1 for
+       * small) from the computed font size, so measuring against fallback
+       * metrics can pick the wrong one.
+       */
+      const result = await page.evaluate(async (tags) => {
+        await document.fonts.ready
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        )
+
         document.querySelectorAll('*').forEach((element) => {
           element.getAnimations?.().forEach((animation) => {
             try {
               animation.finish()
             } catch {
-              /* not finishable */
+              /*
+               * `finish()` throws InvalidStateError on an animation with no end
+               * — the loading shimmer, the spinner, the low-time clock pulse
+               * are all `infinite`. Leaving those running is correct: they have
+               * no finished state to settle into, and none of them gates what
+               * is being measured.
+               */
             }
           })
         })
-      })
 
-      await page.evaluate(AXE_SOURCE)
-      const result = await page.evaluate(
-        (tags) => window.axe.run(document, { runOnly: { type: 'tag', values: tags } }),
-        TAGS,
-      )
+        return window.axe.run(document, { runOnly: { type: 'tag', values: tags } })
+      }, TAGS)
 
       for (const violation of result.violations) {
         const entry = violations.get(violation.id) ?? {

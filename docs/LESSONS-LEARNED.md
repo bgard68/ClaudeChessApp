@@ -1004,3 +1004,72 @@ The duplication is why this was a five-site defect. The wait loop, the spawn
 and the cleanup existed in five copies that had already drifted — three killed
 the wrapper with no Windows branch at all — and one shared module now holds all
 three.
+
+## The accessibility audit was reading a screen mid-fade
+
+`a11y-check.mjs` failed about one run in five, locally, with the whole of its
+report being
+
+    1 new rule(s) broken.
+
+The rule was `color-contrast` (serious), always on `Puzzle @ desktop` or
+`Puzzle @ phone` but never both, always at
+`.puzzle__prompt > span:nth-child(2)` — the puzzle's feedback line.
+
+**The app does not break that rule.** The prompt is legible, and 30 runs on an
+idle machine never once failed. What varied was *when* axe looked.
+
+The puzzle's side panel fades in from `opacity: 0` over 280ms
+(`phase46-surface-in`). Measured at opacity 0.21 the violation reproduces 5
+times out of 5: at a fractional opacity the text is composited into the card
+behind it and genuinely does fall under 4.5:1. Finish the fade first and it is
+0 out of 5. At opacity *0* it does not fire at all, because axe skips invisible
+text — so only the middle of the fade fails, which is why this needed a slow
+machine and hit one viewport at a time.
+
+Two faults had to line up, and both were in the check:
+
+1. **The wait stopped at the wrong screen.** Puzzle waited for
+   `.screen--puzzle`, which `PuzzleScreen` renders in every phase — loading
+   card and error card included. The panel only mounts on
+   `phase.kind === 'ready'`. This is the same selector, on the same screen,
+   that made the layout check flake, and the remedy is the one recorded there:
+   wait for something that exists only in the ready state. `.puzzle__actions`
+   is inside the panel, so it cannot exist before the panel does.
+
+2. **Finishing the animations and measuring were two calls.** The check
+   finished every animation, *then* injected axe-core, then ran it. Injecting
+   half a megabyte of script takes real time on a loaded runner, and the panel
+   could mount inside that window — after the animations had been settled and
+   before anything was measured. Settling and measuring now happen in one
+   `page.evaluate`, so there is no gap to mount into.
+
+Auditing the other ready selectors found two more broken and one only
+accidentally sound. My games waited for `.screen--archive` — the *wrong
+screen's* markup, since `ArchiveScreen` serves both scopes, so the selector was
+already satisfied by Championships and the wait proved nothing whatsoever.
+Play's was never evaluated at all, because the wait was skipped for the screen
+the app opens on; once enforced it turned out `.setup__options` is portaled into
+the right rail and set `display: none` there below 620px, so on a phone it
+exists and is never visible. Championships waited for `table`, which does only
+render once there are rows — but it is the same element on both archive
+screens, so it was right only because nothing with a table is visited first.
+All three now name something that belongs to the screen in front of you.
+
+The worst of it was not the flake. Across 42 pre-fix runs the check landed in
+four different states, and in 18 of them it audited the puzzle's *loading card*
+on both viewports — then printed `ACCESSIBILITY OK`. **The puzzle's actual
+content went unaudited in most runs, and the check said it was fine.** The
+flake was the only reason anybody looked.
+
+What let that hide was one line: `await page.waitForSelector(...).catch(() => {})`.
+A swallowed wait turns "this screen never arrived" into "this screen has no
+problems". The wait is now enforced for every screen and allowed to throw, and
+the first thing it did was fail loudly on Play's hidden selector — a bug that
+had been sitting in the table, unexecuted, since the check was written.
+
+**A green browser check is a claim about what it looked at, not only about what
+it found.** This one had been reporting on a screen that was not there yet, and
+nothing in its output distinguished that from a clean audit. Where a check
+navigates, the arrival condition deserves the same scrutiny as the assertion —
+and `.catch(() => {})` around a wait is never the right shape.
