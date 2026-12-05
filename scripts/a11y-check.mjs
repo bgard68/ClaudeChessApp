@@ -79,12 +79,22 @@ const VIEWPORTS = [
  *     you, and does not depend on what came before.
  *
  * Play's was never used at all — the wait below used to be skipped for the
- * screen the app opens on — and it was also wrong: `.setup__options` is
- * portaled into the right rail and set `display: none` there below 620px, so
- * on the phone viewport it exists and is never visible. Waiting on it hung for
- * the full timeout the moment the wait started being enforced. The primary
- * action is the thing you came to the setup screen to do, it is what the
- * layout check reaches for, and it is visible at both widths.
+ * screen the app opens on — and it was also wrong. `.setup__options` is
+ * portaled out of the screen into the right rail (NewGameScreen.tsx:94), and
+ * `.app-rail--right .setup__options` sets `display: none` on it inside the
+ * `max-width: 620px` block (styles.css:6433). Measured against the built app:
+ * one such element in the DOM at every width, its own computed `display`
+ * flipping from `none` (0x0 box, null offsetParent) at 360/619/620 to `flex`
+ * at 621 and above, no hidden ancestor involved, and the cascade naming that
+ * rule as the one that wins.
+ *
+ * So on a phone it exists and can never be visible, and `waitForSelector`
+ * defaults to `state: 'visible'` — the wait could only ever time out, which is
+ * what it did. The layout check asserts the same selector and has always
+ * passed, because it tests presence with `.count()` (layout-check.mjs:309),
+ * and a `display: none` element is present. The primary action is the thing
+ * you came to the setup screen to do, it is what the layout check reaches for,
+ * and it is visible at both widths.
  */
 const SCREENS = [
   { name: 'Play', rail: null, ready: '.setup__actions .button--primary' },

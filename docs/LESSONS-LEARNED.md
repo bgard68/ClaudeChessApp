@@ -1048,13 +1048,34 @@ Auditing the other ready selectors found two more broken and one only
 accidentally sound. My games waited for `.screen--archive` — the *wrong
 screen's* markup, since `ArchiveScreen` serves both scopes, so the selector was
 already satisfied by Championships and the wait proved nothing whatsoever.
+Championships waited for `table`, which does only render once there are rows —
+but it is the same element on both archive screens, so it was right only
+because nothing with a table is visited first. Both now name something that
+belongs to the screen in front of you.
+
 Play's was never evaluated at all, because the wait was skipped for the screen
-the app opens on; once enforced it turned out `.setup__options` is portaled into
-the right rail and set `display: none` there below 620px, so on a phone it
-exists and is never visible. Championships waited for `table`, which does only
-render once there are rows — but it is the same element on both archive
-screens, so it was right only because nothing with a table is visited first.
-All three now name something that belongs to the screen in front of you.
+the app opens on. Enforcing it hung for the full 30s timeout on the 360px
+viewport, and the reason is worth stating precisely rather than plausibly.
+`.setup__options` is portaled out of the screen into the right rail
+(`NewGameScreen.tsx:94`), and `.app-rail--right .setup__options` sets
+`display: none` on it inside the `max-width: 620px` block
+(`styles.css:6433`). Measured against the built app: one such element in the
+DOM at every width, its own computed `display` flipping from `none` — 0x0 box,
+null `offsetParent` — at 360, 619 and 620 to `flex` at 621 and above, with no
+hidden ancestor involved, and the engine's own cascade naming that rule as the
+winner. (A second `display: none` on the same class, `.phase46-setup
+.setup__options` at `styles.css:6252`, never applies: the portal moves the
+element out from under `.phase46-setup`.)
+
+`waitForSelector` defaults to `state: 'visible'`, so that wait could only ever
+time out. The layout check asserts the *same selector* on the same screen and
+has always passed, because it tests presence with `.count()`
+(`layout-check.mjs:309`) — and a `display: none` element is present.
+
+**"Present" and "visible" are different questions, and a selector that is
+correct for one check can be unusable in another.** Nothing about
+`.setup__options` was wrong in the layout check; it was wrong the moment it was
+copied into a wait.
 
 The worst of it was not the flake. Across 42 pre-fix runs the check landed in
 four different states, and in 18 of them it audited the puzzle's *loading card*
